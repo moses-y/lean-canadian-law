@@ -48,6 +48,31 @@ depends on. Amounts are exact rationals carried as a
 numerator/denominator pair: Lean core provides no arithmetic
 instances for its own rational type, and the statute states
 no rounding rule, so none is invented.
+
+Stage 4a extension (design plan v2, Dec 11, 2026): the core
+now also carries `Cond`, a typed condition over typed domain
+structures (`Taxpayer`, `TaxYear`, `ResidencyStatus`), and a
+further field on every rule, `cond`, optional and defaulting
+to none like the stage 1 fields. A condition is a real Lean
+predicate carried as data, in the pattern of `Expr`; there
+is no string atom. Prose conditions stay in a rule's
+`conditions` field until the rule is lifted, and a lifted
+rule carries its `Cond` beside the prose.
+
+Pilot-ita lift (Dec 11, 2026, Lift claim issue #670): the
+`TaxpayerFact` vocabulary and the `Taxpayer` structure gain
+the facts the pilot slice's condition sets turn on (the
+s. 2(3) Canadian-source facts, the ss. 8(1) and 20(1)
+deduction facts, the s. 104(2) multi-trust facts, and the
+administration and anti-avoidance facts of ss. 152 to 245).
+The new `Taxpayer` fields default to `false`, so the sample
+taxpayers of blocks already lifted compile unchanged.
+Surplus-income extension (Bankruptcy and Insolvency Act, s. 68,
+first slice): the core also carries `InsolvencyMatter`,
+`InsolvencyFact` and `InsolvencyCond`, and a further optional
+field `insolvencyCond` defaulting to none. It does not change
+`Cond`, `Taxpayer` or `cond`. Day-count leaves measure whole
+days after a reference day and do not count that day.
 -/
 
 namespace CaLaw.Rules
@@ -166,6 +191,1602 @@ def evalExpr (env : List (String × Amount)) : Expr → Amount
   | .greater a b => amountMax (evalExpr env a) (evalExpr env b)
   | .excess a b => amountExcess (evalExpr env a) (evalExpr env b)
 
+/-- A taxation year, identified by its calendar year. One
+    of the typed domain structures of design plan rule 2:
+    conditions are predicates over structures like this one,
+    never over strings. -/
+structure TaxYear where
+  year : Nat
+  deriving DecidableEq, Repr
+
+/-- An individual's residency in Canada for a taxation
+    year, at the grain the benefit provisions state it:
+    resident throughout the year, or not. Finer statuses
+    (deemed residence, part-year residence) arrive with the
+    blocks that state them. -/
+inductive ResidencyStatus where
+  | residentThroughout
+  | notResidentThroughout
+  deriving DecidableEq, Repr
+
+/-- A named yes-or-no fact about a taxpayer, of the kind a
+    provision's conditions turn on. The vocabulary starts
+    with the facts the Canada Workers Benefit eligibility
+    conditions use; a block that needs a new fact adds a
+    constructor here rather than encoding the fact as a
+    string. Where a fact names a status another rule
+    defines (an eligible spouse), the defining rule's own
+    condition states the criteria. -/
+inductive TaxpayerFact where
+  | ineligibleIndividual
+  | filesReturn
+  | hasCohabitingSpouseOrPartner
+  | isParentOfResidentChild
+  | hasEligibleSpouse
+  | hasEligibleDependant
+  | mayDeductDisabilityAmount
+  | spouseMayDeductDisabilityAmount
+  -- The pilot-ita lift's facts (issue #670): s. 2(3)
+  -- Canadian-source connection, ss. 8(1) and 20(1) deduction
+  -- conditions, s. 18(1) purpose and travel conditions,
+  -- s. 104(2) multi-trust deeming conditions, and the
+  -- administration and anti-avoidance conditions of
+  -- ss. 152(1) to 245(4).
+  | employedInCanada
+  | carriedOnBusinessInCanada
+  | disposedOfTaxableCanadianProperty
+  | amountListedInSectionEight
+  | amountListedInSectionTwenty
+  | amountApplicableToSource
+  | outlayOrExpenseForIncomePurpose
+  | expenseIsBusinessTravelAwayFromHome
+  | multipleTrustsPropertyFromOnePerson
+  | trustsIncomeAccruesToSameBeneficiary
+  | trusteesDesignatedByMinister
+  | assessedWithDueDispatch
+  | withholdingDeterminedUnderPrescribedRules
+  | remittedAtPrescribedTime
+  | prescribedPayer
+  | remittanceViaDesignatedFinancialInstitution
+  | unreportedAmount500OrMore
+  | priorFailureToReport500OrMore
+  | liableToFalseStatementPenaltyForSameAmount
+  | falseStatementKnowingOrGrosslyNegligent
+  | penaltyIsGreaterOf100OrHalfTotal
+  | recordsKeptAtRequiredPlace
+  | recordsEnableTaxDetermination
+  | inspectionAtReasonableTime
+  | purposeRelatedToAdministrationOrEnforcement
+  | dwellingHouseEntryWithoutConsentUnderWarrant
+  | informationProvidedOrUsedKnowingly
+  | proceedingsAreCriminalOrTaxAdministration
+  | transactionIsAvoidanceTransaction
+  | misuseOrAbuseOfListedProvisions
+  | taxBenefitNotMainPurpose
+  -- Added additively for ita-gst-credit (s. 122.5, Lift #686).
+  -- Because s. 122.5 evaluates eligibility per (taxation year, specified
+  -- month) pair, a `Taxpayer` value carrying these facts stands for one
+  -- `(taxYear, specified month)` pair.
+  /-- s. 122.5(1) "eligible individual": the taxpayer is a trust
+      ("other than a trust" / "à l'exception d'une fiducie"). -/
+  | isTrust
+  /-- s. 122.5(1)(a): attained the age of 19 years before the
+      specified month (distinct from `ageAtYearEnd`, since specified
+      months fall after the taxation year). -/
+  | attainedAge19BeforeSpecifiedMonth
+  /-- s. 122.5(1)(b)(i) (FR: 122.5(1)b)): was, at any time before
+      the specified month, a parent who resided with their child. -/
+  | wasEverParentOfResidentChild
+  /-- s. 122.5(1)(b)(ii) (FR: 122.5(1)c)): was, at any time before
+      the specified month, married or in a common-law partnership. -/
+  | wasEverMarriedOrCommonLaw
+  /-- s. 122.5(2)(a): died before the specified month. -/
+  | diedBeforeSpecifiedMonth
+  /-- s. 122.5(2)(b): confined to a prison or similar institution for
+      a period of at least 90 days that includes the first day of the
+      specified month. -/
+  | confinedInPrisonOrSimilarAtSpecifiedMonth
+  /-- s. 122.5(2)(c): is at the beginning of the specified month a
+      non-resident person. -/
+  | isNonResidentAtSpecifiedMonth
+  /-- s. 122.5(2)(c)(i): at the beginning of the specified month, is
+      the cohabiting spouse or common-law partner of a person deemed
+      under s. 250(1) to be resident in Canada throughout the taxation
+      year that includes the first day of the specified month. -/
+  | isCohabitingSpouseOfDeemedResident250
+  /-- s. 122.5(2)(c)(ii): was resident in Canada at any time before
+      the specified month. -/
+  | wasResidentInCanadaBeforeSpecifiedMonth
+  /-- s. 122.5(2)(d): is at the beginning of the specified month a
+      person described in paragraph 149(1)(a) or (b). -/
+  | describedIn149_1_a_or_b_AtSpecifiedMonth
+  /-- s. 122.5(2)(e): is a person in respect of whom a special
+      allowance under the Children's Special Allowances Act is payable
+      for the specified month. -/
+  | specialAllowancePayableInRespectOfPerson
+  /-- s. 122.5(1) "qualified relation": has a qualified relation in
+      relation to the specified month (presupposing that other person
+      is not excluded by s. 122.5(2)). -/
+  | hasQualifiedRelation
+  /-- s. 122.5(1) "qualified dependant": has one or more qualified
+      dependants in relation to the specified month (presupposing each
+      is not excluded by s. 122.5(2)). -/
+  | hasQualifiedDependant
+  deriving DecidableEq, Repr
+
+/-- A taxpayer in a taxation year: the typed domain
+    structure the tax conditions are predicates over. The
+    fields are the facts and measures the encoded
+    provisions' conditions turn on; the amounts a
+    computation needs stay in the `Expr` environments,
+    not here. -/
+structure Taxpayer where
+  taxYear : TaxYear
+  ageAtYearEnd : Nat
+  residency : ResidencyStatus
+  ineligibleIndividual : Bool
+  filesReturn : Bool
+  hasCohabitingSpouseOrPartner : Bool
+  isParentOfResidentChild : Bool
+  hasEligibleSpouse : Bool
+  hasEligibleDependant : Bool
+  mayDeductDisabilityAmount : Bool
+  spouseMayDeductDisabilityAmount : Bool
+  -- The pilot-ita lift's fields (issue #670). Each defaults
+  -- to `false`, so a taxpayer record written before the lift
+  -- (the Canada Workers Benefit samples) still compiles and
+  -- still means what it meant: none of these facts holds.
+  employedInCanada : Bool := false
+  carriedOnBusinessInCanada : Bool := false
+  disposedOfTaxableCanadianProperty : Bool := false
+  amountListedInSectionEight : Bool := false
+  amountListedInSectionTwenty : Bool := false
+  amountApplicableToSource : Bool := false
+  outlayOrExpenseForIncomePurpose : Bool := false
+  expenseIsBusinessTravelAwayFromHome : Bool := false
+  multipleTrustsPropertyFromOnePerson : Bool := false
+  trustsIncomeAccruesToSameBeneficiary : Bool := false
+  trusteesDesignatedByMinister : Bool := false
+  assessedWithDueDispatch : Bool := false
+  withholdingDeterminedUnderPrescribedRules : Bool := false
+  remittedAtPrescribedTime : Bool := false
+  prescribedPayer : Bool := false
+  remittanceViaDesignatedFinancialInstitution : Bool := false
+  unreportedAmount500OrMore : Bool := false
+  priorFailureToReport500OrMore : Bool := false
+  liableToFalseStatementPenaltyForSameAmount : Bool := false
+  falseStatementKnowingOrGrosslyNegligent : Bool := false
+  penaltyIsGreaterOf100OrHalfTotal : Bool := false
+  recordsKeptAtRequiredPlace : Bool := false
+  recordsEnableTaxDetermination : Bool := false
+  inspectionAtReasonableTime : Bool := false
+  purposeRelatedToAdministrationOrEnforcement : Bool := false
+  dwellingHouseEntryWithoutConsentUnderWarrant : Bool := false
+  informationProvidedOrUsedKnowingly : Bool := false
+  proceedingsAreCriminalOrTaxAdministration : Bool := false
+  transactionIsAvoidanceTransaction : Bool := false
+  misuseOrAbuseOfListedProvisions : Bool := false
+  taxBenefitNotMainPurpose : Bool := false
+  isTrust : Bool := false
+  attainedAge19BeforeSpecifiedMonth : Bool := false
+  wasEverParentOfResidentChild : Bool := false
+  wasEverMarriedOrCommonLaw : Bool := false
+  diedBeforeSpecifiedMonth : Bool := false
+  confinedInPrisonOrSimilarAtSpecifiedMonth : Bool := false
+  isNonResidentAtSpecifiedMonth : Bool := false
+  isCohabitingSpouseOfDeemedResident250 : Bool := false
+  wasResidentInCanadaBeforeSpecifiedMonth : Bool := false
+  describedIn149_1_a_or_b_AtSpecifiedMonth : Bool := false
+  specialAllowancePayableInRespectOfPerson : Bool := false
+  hasQualifiedRelation : Bool := false
+  hasQualifiedDependant : Bool := false
+  deriving DecidableEq, Repr
+
+/-- Whether a named fact holds of a taxpayer. -/
+def factHolds (t : Taxpayer) : TaxpayerFact → Bool
+  | .ineligibleIndividual => t.ineligibleIndividual
+  | .filesReturn => t.filesReturn
+  | .hasCohabitingSpouseOrPartner => t.hasCohabitingSpouseOrPartner
+  | .isParentOfResidentChild => t.isParentOfResidentChild
+  | .hasEligibleSpouse => t.hasEligibleSpouse
+  | .hasEligibleDependant => t.hasEligibleDependant
+  | .mayDeductDisabilityAmount => t.mayDeductDisabilityAmount
+  | .spouseMayDeductDisabilityAmount => t.spouseMayDeductDisabilityAmount
+  | .employedInCanada => t.employedInCanada
+  | .carriedOnBusinessInCanada => t.carriedOnBusinessInCanada
+  | .disposedOfTaxableCanadianProperty =>
+      t.disposedOfTaxableCanadianProperty
+  | .amountListedInSectionEight => t.amountListedInSectionEight
+  | .amountListedInSectionTwenty => t.amountListedInSectionTwenty
+  | .amountApplicableToSource => t.amountApplicableToSource
+  | .outlayOrExpenseForIncomePurpose => t.outlayOrExpenseForIncomePurpose
+  | .expenseIsBusinessTravelAwayFromHome =>
+      t.expenseIsBusinessTravelAwayFromHome
+  | .multipleTrustsPropertyFromOnePerson =>
+      t.multipleTrustsPropertyFromOnePerson
+  | .trustsIncomeAccruesToSameBeneficiary =>
+      t.trustsIncomeAccruesToSameBeneficiary
+  | .trusteesDesignatedByMinister => t.trusteesDesignatedByMinister
+  | .assessedWithDueDispatch => t.assessedWithDueDispatch
+  | .withholdingDeterminedUnderPrescribedRules =>
+      t.withholdingDeterminedUnderPrescribedRules
+  | .remittedAtPrescribedTime => t.remittedAtPrescribedTime
+  | .prescribedPayer => t.prescribedPayer
+  | .remittanceViaDesignatedFinancialInstitution =>
+      t.remittanceViaDesignatedFinancialInstitution
+  | .unreportedAmount500OrMore => t.unreportedAmount500OrMore
+  | .priorFailureToReport500OrMore => t.priorFailureToReport500OrMore
+  | .liableToFalseStatementPenaltyForSameAmount =>
+      t.liableToFalseStatementPenaltyForSameAmount
+  | .falseStatementKnowingOrGrosslyNegligent =>
+      t.falseStatementKnowingOrGrosslyNegligent
+  | .penaltyIsGreaterOf100OrHalfTotal => t.penaltyIsGreaterOf100OrHalfTotal
+  | .recordsKeptAtRequiredPlace => t.recordsKeptAtRequiredPlace
+  | .recordsEnableTaxDetermination => t.recordsEnableTaxDetermination
+  | .inspectionAtReasonableTime => t.inspectionAtReasonableTime
+  | .purposeRelatedToAdministrationOrEnforcement =>
+      t.purposeRelatedToAdministrationOrEnforcement
+  | .dwellingHouseEntryWithoutConsentUnderWarrant =>
+      t.dwellingHouseEntryWithoutConsentUnderWarrant
+  | .informationProvidedOrUsedKnowingly =>
+      t.informationProvidedOrUsedKnowingly
+  | .proceedingsAreCriminalOrTaxAdministration =>
+      t.proceedingsAreCriminalOrTaxAdministration
+  | .transactionIsAvoidanceTransaction => t.transactionIsAvoidanceTransaction
+  | .misuseOrAbuseOfListedProvisions => t.misuseOrAbuseOfListedProvisions
+  | .taxBenefitNotMainPurpose => t.taxBenefitNotMainPurpose
+  | .isTrust => t.isTrust
+  | .attainedAge19BeforeSpecifiedMonth => t.attainedAge19BeforeSpecifiedMonth
+  | .wasEverParentOfResidentChild => t.wasEverParentOfResidentChild
+  | .wasEverMarriedOrCommonLaw => t.wasEverMarriedOrCommonLaw
+  | .diedBeforeSpecifiedMonth => t.diedBeforeSpecifiedMonth
+  | .confinedInPrisonOrSimilarAtSpecifiedMonth => t.confinedInPrisonOrSimilarAtSpecifiedMonth
+  | .isNonResidentAtSpecifiedMonth => t.isNonResidentAtSpecifiedMonth
+  | .isCohabitingSpouseOfDeemedResident250 => t.isCohabitingSpouseOfDeemedResident250
+  | .wasResidentInCanadaBeforeSpecifiedMonth => t.wasResidentInCanadaBeforeSpecifiedMonth
+  | .describedIn149_1_a_or_b_AtSpecifiedMonth => t.describedIn149_1_a_or_b_AtSpecifiedMonth
+  | .specialAllowancePayableInRespectOfPerson => t.specialAllowancePayableInRespectOfPerson
+  | .hasQualifiedRelation => t.hasQualifiedRelation
+  | .hasQualifiedDependant => t.hasQualifiedDependant
+
+/-- A typed condition: a provision's conditions carried as
+    data over the typed domain structures, in the pattern
+    of `Expr`. Stage 4a of the design plan. There is no
+    string atom: a leaf is a named taxpayer fact, the
+    residency status, or an age comparison, and conditions
+    combine with `and`, `or` and `not`. A rule that has
+    not been lifted carries no `Cond`; its conditions stay
+    in its `conditions` field as prose, recorded as marked
+    debt. -/
+inductive Cond where
+  | fact : TaxpayerFact → Cond
+  | residentThroughout : Cond
+  | ageAtLeast : Nat → Cond
+  | ageBelow : Nat → Cond
+  | and : Cond → Cond → Cond
+  | or : Cond → Cond → Cond
+  | not : Cond → Cond
+  deriving DecidableEq, Repr
+
+/-- Evaluate a typed condition against a taxpayer. -/
+def evalCond (t : Taxpayer) : Cond → Bool
+  | .fact f => factHolds t f
+  | .residentThroughout => t.residency == .residentThroughout
+  | .ageAtLeast n => n ≤ t.ageAtYearEnd
+  | .ageBelow n => t.ageAtYearEnd < n
+  | .and a b => evalCond t a && evalCond t b
+  | .or a b => evalCond t a || evalCond t b
+  | .not a => !evalCond t a
+
+/-- Attributes of the accused or actor in a Criminal Code (C-46)
+    scenario: one of the three Criminal Code typed domain structures
+    named in Design Plan v2 rule 2 (`Accused`, `ActusReus`, `MensRea`).
+    All fields default to `false` so case fixtures state only the
+    facts relevant to the provision under test. -/
+structure Accused where
+  isCanadianCitizen : Bool := false
+  owesAllegianceToCrown : Bool := false
+  requiredOrAuthorizedByLaw : Bool := false
+  isPeaceOfficer : Bool := false
+  isLawfullyAssistingPeaceOfficer : Bool := false
+  hasLawfulAuthority : Bool := false
+  deriving DecidableEq, Repr
+
+/-- Conduct, circumstance, value, and procedural elements of a
+    Criminal Code (C-46) scenario (Design Plan v2 rule 2). Dollar
+    values are carried as exact `Nat` amounts so statutory thresholds
+    such as s. 380(1)(a)/(b) ($5,000) and s. 380(1.1) ($1,000,000)
+    are decided by numeric comparison rather than opaque booleans. -/
+structure ActusReus where
+  drawnByNonMuscularPower : Bool := false
+  isRailwayEquipment : Bool := false
+  doneInCanada : Bool := false
+  highTreasonAct : Bool := false
+  treasonAct : Bool := false
+  offenceCommittedInCommonPurpose : Bool := false
+  counselledOtherToBeParty : Bool := false
+  personCounselledIsParty : Bool := false
+  forceNoMoreThanNecessary : Bool := false
+  forceIntendedOrLikelyDeathOrGBH : Bool := false
+  proceedingLawfullyToArrest : Bool := false
+  offenceArrestableWithoutWarrant : Bool := false
+  personTakesFlightToAvoidArrest : Bool := false
+  lessViolentMeansUnavailable : Bool := false
+  inmateEscapingPenitentiary : Bool := false
+  actReasonableInCircumstances : Bool := false
+  otherPersonLawEnforcementAct : Bool := false
+  singleWitnessOnly : Bool := false
+  corroboratedInMaterialParticular : Bool := false
+  prohibitedHarassmentConduct : Bool := false
+  conductReasonablyExpectedToCauseSafetyBelief : Bool := false
+  byFraudulentMeans : Bool := false
+  defraudsOfCoveredSubjectMatter : Bool := false
+  isTestamentaryInstrument : Bool := false
+  subjectMatterValueDollars : Nat := 0
+  totalSubjectMatterValueDollars : Nat := 0
+  prosecutedOnIndictment : Bool := false
+  deriving DecidableEq, Repr
+
+/-- Fault, purpose, knowledge, and reasonable-belief elements of a
+    Criminal Code (C-46) scenario (Design Plan v2 rule 2). -/
+structure MensRea where
+  commonUnlawfulIntention : Bool := false
+  knewOrOughtToKnowProbableConsequence : Bool := false
+  actsOnReasonableGrounds : Bool := false
+  believesForceNecessaryForPreservation : Bool := false
+  believesForceNecessaryFromImminentOrFutureGBH : Bool := false
+  believesInmatePosesDeathOrGBHThreat : Bool := false
+  believesForceUsedOrThreatened : Bool := false
+  purposeToDefendOrProtect : Bool := false
+  believesOtherActingUnlawfully : Bool := false
+  intentToHarass : Bool := false
+  knowsWouldHarass : Bool := false
+  recklessAsToHarassment : Bool := false
+  deriving DecidableEq, Repr
+
+/-- A Criminal Code case bundling the three typed domain structures
+    (`Accused`, `ActusReus`, `MensRea`) against which lifted Criminal
+    Code conditions evaluate. -/
+structure CriminalCase where
+  accused : Accused := {}
+  actusReus : ActusReus := {}
+  mensRea : MensRea := {}
+  deriving DecidableEq, Repr
+
+/-- Named typed yes-or-no facts over `CriminalCase` (no string atoms). -/
+inductive CriminalFact where
+  | isCanadianCitizen
+  | owesAllegianceToCrown
+  | requiredOrAuthorizedByLaw
+  | isPeaceOfficer
+  | isLawfullyAssistingPeaceOfficer
+  | hasLawfulAuthority
+  | drawnByNonMuscularPower
+  | isRailwayEquipment
+  | doneInCanada
+  | highTreasonAct
+  | treasonAct
+  | offenceCommittedInCommonPurpose
+  | counselledOtherToBeParty
+  | personCounselledIsParty
+  | forceNoMoreThanNecessary
+  | forceIntendedOrLikelyDeathOrGBH
+  | proceedingLawfullyToArrest
+  | offenceArrestableWithoutWarrant
+  | personTakesFlightToAvoidArrest
+  | lessViolentMeansUnavailable
+  | inmateEscapingPenitentiary
+  | actReasonableInCircumstances
+  | otherPersonLawEnforcementAct
+  | singleWitnessOnly
+  | corroboratedInMaterialParticular
+  | prohibitedHarassmentConduct
+  | conductReasonablyExpectedToCauseSafetyBelief
+  | byFraudulentMeans
+  | defraudsOfCoveredSubjectMatter
+  | isTestamentaryInstrument
+  | prosecutedOnIndictment
+  | commonUnlawfulIntention
+  | knewOrOughtToKnowProbableConsequence
+  | actsOnReasonableGrounds
+  | believesForceNecessaryForPreservation
+  | believesForceNecessaryFromImminentOrFutureGBH
+  | believesInmatePosesDeathOrGBHThreat
+  | believesForceUsedOrThreatened
+  | purposeToDefendOrProtect
+  | believesOtherActingUnlawfully
+  | intentToHarass
+  | knowsWouldHarass
+  | recklessAsToHarassment
+  deriving DecidableEq, Repr
+
+/-- Whether a named Criminal Code fact holds in a `CriminalCase`. -/
+def criminalFactHolds (c : CriminalCase) : CriminalFact → Bool
+  | .isCanadianCitizen => c.accused.isCanadianCitizen
+  | .owesAllegianceToCrown => c.accused.owesAllegianceToCrown
+  | .requiredOrAuthorizedByLaw => c.accused.requiredOrAuthorizedByLaw
+  | .isPeaceOfficer => c.accused.isPeaceOfficer
+  | .isLawfullyAssistingPeaceOfficer => c.accused.isLawfullyAssistingPeaceOfficer
+  | .hasLawfulAuthority => c.accused.hasLawfulAuthority
+  | .drawnByNonMuscularPower => c.actusReus.drawnByNonMuscularPower
+  | .isRailwayEquipment => c.actusReus.isRailwayEquipment
+  | .doneInCanada => c.actusReus.doneInCanada
+  | .highTreasonAct => c.actusReus.highTreasonAct
+  | .treasonAct => c.actusReus.treasonAct
+  | .offenceCommittedInCommonPurpose => c.actusReus.offenceCommittedInCommonPurpose
+  | .counselledOtherToBeParty => c.actusReus.counselledOtherToBeParty
+  | .personCounselledIsParty => c.actusReus.personCounselledIsParty
+  | .forceNoMoreThanNecessary => c.actusReus.forceNoMoreThanNecessary
+  | .forceIntendedOrLikelyDeathOrGBH => c.actusReus.forceIntendedOrLikelyDeathOrGBH
+  | .proceedingLawfullyToArrest => c.actusReus.proceedingLawfullyToArrest
+  | .offenceArrestableWithoutWarrant => c.actusReus.offenceArrestableWithoutWarrant
+  | .personTakesFlightToAvoidArrest => c.actusReus.personTakesFlightToAvoidArrest
+  | .lessViolentMeansUnavailable => c.actusReus.lessViolentMeansUnavailable
+  | .inmateEscapingPenitentiary => c.actusReus.inmateEscapingPenitentiary
+  | .actReasonableInCircumstances => c.actusReus.actReasonableInCircumstances
+  | .otherPersonLawEnforcementAct => c.actusReus.otherPersonLawEnforcementAct
+  | .singleWitnessOnly => c.actusReus.singleWitnessOnly
+  | .corroboratedInMaterialParticular => c.actusReus.corroboratedInMaterialParticular
+  | .prohibitedHarassmentConduct => c.actusReus.prohibitedHarassmentConduct
+  | .conductReasonablyExpectedToCauseSafetyBelief => c.actusReus.conductReasonablyExpectedToCauseSafetyBelief
+  | .byFraudulentMeans => c.actusReus.byFraudulentMeans
+  | .defraudsOfCoveredSubjectMatter => c.actusReus.defraudsOfCoveredSubjectMatter
+  | .isTestamentaryInstrument => c.actusReus.isTestamentaryInstrument
+  | .prosecutedOnIndictment => c.actusReus.prosecutedOnIndictment
+  | .commonUnlawfulIntention => c.mensRea.commonUnlawfulIntention
+  | .knewOrOughtToKnowProbableConsequence => c.mensRea.knewOrOughtToKnowProbableConsequence
+  | .actsOnReasonableGrounds => c.mensRea.actsOnReasonableGrounds
+  | .believesForceNecessaryForPreservation => c.mensRea.believesForceNecessaryForPreservation
+  | .believesForceNecessaryFromImminentOrFutureGBH => c.mensRea.believesForceNecessaryFromImminentOrFutureGBH
+  | .believesInmatePosesDeathOrGBHThreat => c.mensRea.believesInmatePosesDeathOrGBHThreat
+  | .believesForceUsedOrThreatened => c.mensRea.believesForceUsedOrThreatened
+  | .purposeToDefendOrProtect => c.mensRea.purposeToDefendOrProtect
+  | .believesOtherActingUnlawfully => c.mensRea.believesOtherActingUnlawfully
+  | .intentToHarass => c.mensRea.intentToHarass
+  | .knowsWouldHarass => c.mensRea.knowsWouldHarass
+  | .recklessAsToHarassment => c.mensRea.recklessAsToHarassment
+
+/-- A typed condition over a Criminal Code `CriminalCase`, mirroring
+    `Cond` for `Taxpayer`. No string atoms: leaves are typed
+    `CriminalFact` values or exact `Nat` subject-matter value
+    comparisons (`valueExceeds`, `valueAtMost`). -/
+inductive CriminalCond where
+  | fact : CriminalFact → CriminalCond
+  | valueExceeds : Nat → CriminalCond
+  | valueAtMost : Nat → CriminalCond
+  | totalValueExceeds : Nat → CriminalCond
+  | and : CriminalCond → CriminalCond → CriminalCond
+  | or : CriminalCond → CriminalCond → CriminalCond
+  | not : CriminalCond → CriminalCond
+  deriving DecidableEq, Repr
+
+/-- Evaluate a typed Criminal Code condition against a `CriminalCase`. -/
+def evalCriminalCond (c : CriminalCase) : CriminalCond → Bool
+  | .fact f => criminalFactHolds c f
+  | .valueExceeds n => n < c.actusReus.subjectMatterValueDollars
+  | .valueAtMost n => c.actusReus.subjectMatterValueDollars ≤ n
+  | .totalValueExceeds n => n < c.actusReus.totalSubjectMatterValueDollars
+  | .and a b => evalCriminalCond c a && evalCriminalCond c b
+  | .or a b => evalCriminalCond c a || evalCriminalCond c b
+  | .not a => !evalCriminalCond c a
+/-- Parental benefit election under s. 23(1.1) or s. 152.05(1.1) of the
+    Employment Insurance Act (E-5.6): standard weeks under subpara.
+    12(3)(b)(i) / 152.14(1)(b)(i) (35 individual, 40 shared) or extended
+    weeks under subpara. 12(3)(b)(ii) / 152.14(1)(b)(ii) (61 individual,
+    69 shared). -/
+inductive ParentalElection where
+  | noElection
+  | standard
+  | extended
+  deriving DecidableEq, Repr
+
+/-- Issuer of a medical certificate for Employment Insurance caregiver
+    special benefits (ss. 23.1(2)-(3), 23.2(1)-(2), 23.3(1)-(2)). -/
+inductive MedicalCertIssuer where
+  | noCertificate
+  | medicalDoctor
+  | nursePractitioner
+  | prescribedPractitioner
+  deriving DecidableEq, Repr
+
+/-- Typed statutory facts for Employment Insurance special benefits
+    (Employment Insurance Act, E-5.6, ss. 12(3)-(4.1), 21-24, 153.1).
+    No string atoms: every fact is an explicit constructor grounded in
+    both the English and French statutory text. -/
+inductive EiSpecialFact where
+  | qualifiesToReceiveBenefits
+  | isInsuredPerson
+  | qualifiesUnderS7
+  | partIParentalClaimForSameChild
+  | partVII1ParentalClaimForSameChild
+  | ceasedWorkForIllnessInjuryOrQuarantine
+  | unableToWorkForThatReason
+  | sicknessBenefitsPayableUnderAct
+  | provincialSicknessBenefitsPayable
+  | sicknessBenefitsPayableForWeek
+  | employerReducedPremiumPlanPayableForWeek
+  | provesPregnancy
+  | maternityBenefitsPayableUnderAct
+  | provincialPregnancyBenefitsPayable
+  | maternityBenefitsPayableForWeek
+  | childBornOfPregnancyHospitalized
+  | caringForNewbornChild
+  | caringForChildPlacedForAdoption
+  | makesParentalClaimUnderS23
+  | parentalBenefitsPaidUnderS23ForSameChild
+  | parentalBenefitsPaidUnderS152_05ForSameChild
+  | twoMajorAttachmentClaimantsUnderS23ForSameChild
+  | majorAttachmentClaimantUnderS23ForSameChild
+  | individualClaimUnderS152_05ForSameChild
+  | certifiesSignificantRiskOfDeathWithin26Weeks
+  | certifiesFamilyCareOrSupportRequired
+  | shorterCompassionateCarePeriodPrescribed
+  | claimsCompassionateCareUnderS23_1
+  | otherClaimsCompassionateCareUnderS23_1ForSameMember
+  | otherClaimsCompassionateCareUnderS152_06ForSameMember
+  | isFamilyMemberOfCriticallyIllChild
+  | toCareOrSupportCriticallyIllChild
+  | certifiesChildCriticallyIllAndNeedsCare
+  | certSetsOutRequiredCarePeriod
+  | prescribedCircumstancesForChildCert
+  | claimsCriticallyIllChildUnderS23_2
+  | otherChildClaimantServedOrServingWaitingPeriod
+  | concurrentChildClaimantElectsWaitingPeriod
+  | childClaimantMeetsPrescribedWaitingDeferral
+  | otherClaimsCriticallyIllChildUnderS23_2ForSameChild
+  | otherClaimsCriticallyIllChildUnderS152_061ForSameChild
+  | isFamilyMemberOfCriticallyIllAdult
+  | toCareOrSupportCriticallyIllAdult
+  | certifiesAdultCriticallyIllAndNeedsCare
+  | prescribedCircumstancesForAdultCert
+  | claimsCriticallyIllAdultUnderS23_3
+  | otherClaimsCriticallyIllAdultUnderS23_3ForSameAdult
+  | otherClaimsCriticallyIllAdultUnderS152_062ForSameAdult
+  | withinCriticallyIllAdultPeriodUnderS23_3_3
+  | withinCriticallyIllAdultPeriodUnderS152_062_3
+  | governorInCouncilApprovesRegulations
+  | employedUnderApprovedWorkSharingAgreement
+  deriving DecidableEq, Repr
+
+/-- Typed claimant / case fixture for evaluating Employment Insurance
+    special-benefit conditions. -/
+structure EiSpecialClaimant where
+  insurableHours : Nat := 0
+  parentalElection : ParentalElection := .noElection
+  certIssuer : MedicalCertIssuer := .noCertificate
+  facts : List EiSpecialFact := []
+  deriving DecidableEq, Repr
+
+/-- Test whether a typed Employment Insurance special-benefit fact holds. -/
+def eiSpecialFactHolds (c : EiSpecialClaimant) (f : EiSpecialFact) : Bool :=
+  c.facts.contains f
+
+/-- Typed condition AST for Employment Insurance special benefits
+    (Employment Insurance Act, E-5.6, ss. 12(3)-(4.1), 21-24, 153.1).
+    Additive to `Cond`; existing ITA rules and blocks are unchanged. -/
+inductive EiSpecialCond where
+  | hasFact : EiSpecialFact → EiSpecialCond
+  | insurableHoursAtLeast : Nat → EiSpecialCond
+  | insurableHoursBelow : Nat → EiSpecialCond
+  | parentalElectionIs : ParentalElection → EiSpecialCond
+  | certIssuedByDoctorOrNP : EiSpecialCond
+  | and : EiSpecialCond → EiSpecialCond → EiSpecialCond
+  | or : EiSpecialCond → EiSpecialCond → EiSpecialCond
+  | not : EiSpecialCond → EiSpecialCond
+  deriving DecidableEq, Repr
+
+/-- Kernel-reducible evaluator for `EiSpecialCond`. -/
+def evalEiSpecialCond (c : EiSpecialClaimant) : EiSpecialCond → Bool
+  | .hasFact f => eiSpecialFactHolds c f
+  | .insurableHoursAtLeast h => h ≤ c.insurableHours
+  | .insurableHoursBelow h => c.insurableHours < h
+  | .parentalElectionIs e => c.parentalElection == e
+  | .certIssuedByDoctorOrNP =>
+      c.certIssuer == .medicalDoctor || c.certIssuer == .nursePractitioner
+  | .and a b => evalEiSpecialCond c a && evalEiSpecialCond c b
+  | .or a b => evalEiSpecialCond c a || evalEiSpecialCond c b
+  | .not a => !(evalEiSpecialCond c a)
+/-- A federal benefits claimant / contributor scenario (Design Plan v2
+    rule 2: typed domain structure for federal benefit regimes such as
+    the Canada Pension Plan, Employment Insurance, and Old Age Security).
+    All fields carry zero/false defaults so fixtures state only the facts
+    relevant to the provision under test. One value is one scenario: `ageYears`
+    is the age of the person that scenario's condition is about.
+
+    The fields and constructors through `appliedForRetirementPension` are the
+    vocabulary proposed for `cpp-retirement` (claim #798, PR #801). PR #801
+    has not merged. This definition matches that proposal and then extends it
+    strictly additively for `cpp-disability` (claim #804): `deemedDisabledYear`
+    and the constructors that follow `appliedForRetirementPension`. No earlier
+    field or constructor is removed or renamed. -/
+structure BenefitClaimant where
+  ageYears : Nat := 0
+  commencementYear : Nat := 0
+  benefitPayableYear : Nat := 0
+  currentYear : Nat := 0
+  monthsAfterDeath : Nat := 0
+  daysAfterNotice : Nat := 0
+  includedProvinces : Nat := 0
+  consentingProvinces : Nat := 0
+  includedPopulation : Nat := 0
+  consentingPopulation : Nat := 0
+  /-- Calendar year of the s. 42(2) deemed-disabled date. `0` means unset,
+      not year 0: a CPP deemed-disabled year is never 0. -/
+  deemedDisabledYear : Nat := 0
+  isContributor : Bool := false
+  benefitPayable : Bool := false
+  isFormerDisabilityRecipient : Bool := false
+  divisionApprovedUnder55Or55_1 : Bool := false
+  divisionReducesRetirementPension : Bool := false
+  divisionIncreasesAlreadyPayablePension : Bool := false
+  divisionAfterAge65BeforeCommencement : Bool := false
+  commencesInMonthOfAge65 : Bool := false
+  ministerOfFinanceRecommends : Bool := false
+  wasFamilyAllowanceRecipient : Bool := false
+  earningsBelowAverageMonthly : Bool := false
+  preservesBasicContributoryMonths : Bool := false
+  applicationMade : Bool := false
+  paymentApproved : Bool := false
+  isDeathBenefit : Bool := false
+  deceasedEntitledPriorToDeath : Bool := false
+  appliedByEstateOrEligibleRepresentative : Bool := false
+  isEstateApplicant : Bool := false
+  cancellationRequestedInPrescribedMannerAndTime : Bool := false
+  disabilityPensionCeasedByReversal : Bool := false
+  disabilityPensionCeasedByRecovery : Bool := false
+  ministerAllowedLongerPeriod : Bool := false
+  appliedForRetirementPension : Bool := false
+  /-- s. 42(1) "dependent child" (b)(ii): in part-time attendance at a school
+      or university. What the regulations call a school or university stays
+      inside this status. -/
+  inPartTimeAttendanceAtSchoolOrUniversity : Bool := false
+  /-- s. 42(1) "child" of the contributor. The adoption and parenting-time
+      criteria of that definition stay inside this status. -/
+  isChildOfContributor : Bool := false
+  /-- s. 69: payment of a disability pension is approved. Not the s. 60(1)
+      general `paymentApproved` gate, and not approval of another benefit. -/
+  disabilityPensionPaymentApproved : Bool := false
+  /-- s. 70(1)(c) / s. 70(2): the disability pension ceases because the
+      beneficiary reaches age 65, rather than by recovery, retirement, or death. -/
+  disabilityPensionCeasedByReachingAge65 : Bool := false
+  /-- s. 70(3): has commenced to receive a retirement pension under the CPP
+      or under a provincial pension plan. -/
+  commencedReceivingRetirementPensionCppOrProvincial : Bool := false
+  /-- s. 70(3) exception: s. 66.1, or a substantially similar provision of a
+      provincial pension plan, applies. -/
+  section66_1OrSimilarProvincialCancellationApplies : Bool := false
+  /-- s. 70.01: payment of a post-retirement disability benefit is approved. -/
+  postRetirementDisabilityBenefitPaymentApproved : Bool := false
+  /-- s. 70.1(2): the person requests reinstatement of a disability pension
+      or a post-retirement disability benefit. The regulation manner and the
+      incorporated s. 60 subsections stay outside this status. -/
+  requestsReinstatementUnder70_1 : Bool := false
+  /-- s. 74(1): an application is made on behalf of a disabled contributor's
+      child (by the child or by another person or agency). The orphan limb
+      of s. 74(1) is the cpp-survivor-death block. -/
+  applicationOnBehalfOfDisabledContributorsChild : Bool := false
+  /-- s. 74(2): payment of a disabled contributor's child's benefit is approved. -/
+  disabledContributorsChildBenefitPaymentApproved : Bool := false
+  /-- s. 75(1): a disabled contributor's child's benefit is payable to a child
+      of a disabled contributor. The orphan limb of s. 75(1) is the
+      cpp-survivor-death block. -/
+  disabledContributorsChildBenefitPayable : Bool := false
+  /-- s. 74(1): the applicant is the disabled contributor's child. -/
+  applicantIsDisabledContributorsChild : Bool := false
+  /-- s. 74(1): the applicant is another person or agency to whom the
+      child's benefit would, if the application were approved, be payable
+      under Part II. Which Part II rules make it payable stays inside
+      this status. -/
+  applicantIsPersonOrAgencyToWhomChildBenefitWouldBePayable : Bool := false
+  deriving DecidableEq, Repr
+
+/-- Named typed yes-or-no facts over `BenefitClaimant` (no string atoms).
+    Constructors through `appliedForRetirementPension` match PR #801.
+    Constructors after that line are the cpp-disability extension. -/
+inductive BenefitFact where
+  | isContributor
+  | benefitPayable
+  | isFormerDisabilityRecipient
+  | divisionApprovedUnder55Or55_1
+  | divisionReducesRetirementPension
+  | divisionIncreasesAlreadyPayablePension
+  | divisionAfterAge65BeforeCommencement
+  | commencesInMonthOfAge65
+  | ministerOfFinanceRecommends
+  | wasFamilyAllowanceRecipient
+  | earningsBelowAverageMonthly
+  | preservesBasicContributoryMonths
+  | applicationMade
+  | paymentApproved
+  | isDeathBenefit
+  | deceasedEntitledPriorToDeath
+  | appliedByEstateOrEligibleRepresentative
+  | isEstateApplicant
+  | cancellationRequestedInPrescribedMannerAndTime
+  | disabilityPensionCeasedByReversal
+  | disabilityPensionCeasedByRecovery
+  | ministerAllowedLongerPeriod
+  | appliedForRetirementPension
+  | inPartTimeAttendanceAtSchoolOrUniversity
+  | isChildOfContributor
+  | disabilityPensionPaymentApproved
+  | disabilityPensionCeasedByReachingAge65
+  | commencedReceivingRetirementPensionCppOrProvincial
+  | section66_1OrSimilarProvincialCancellationApplies
+  | postRetirementDisabilityBenefitPaymentApproved
+  | requestsReinstatementUnder70_1
+  | applicationOnBehalfOfDisabledContributorsChild
+  | disabledContributorsChildBenefitPaymentApproved
+  | disabledContributorsChildBenefitPayable
+  | applicantIsDisabledContributorsChild
+  | applicantIsPersonOrAgencyToWhomChildBenefitWouldBePayable
+  deriving DecidableEq, Repr
+
+/-- Whether a named federal-benefit fact holds of a `BenefitClaimant`. -/
+def benefitFactHolds (c : BenefitClaimant) : BenefitFact → Bool
+  | .isContributor => c.isContributor
+  | .benefitPayable => c.benefitPayable
+  | .isFormerDisabilityRecipient => c.isFormerDisabilityRecipient
+  | .divisionApprovedUnder55Or55_1 => c.divisionApprovedUnder55Or55_1
+  | .divisionReducesRetirementPension => c.divisionReducesRetirementPension
+  | .divisionIncreasesAlreadyPayablePension => c.divisionIncreasesAlreadyPayablePension
+  | .divisionAfterAge65BeforeCommencement => c.divisionAfterAge65BeforeCommencement
+  | .commencesInMonthOfAge65 => c.commencesInMonthOfAge65
+  | .ministerOfFinanceRecommends => c.ministerOfFinanceRecommends
+  | .wasFamilyAllowanceRecipient => c.wasFamilyAllowanceRecipient
+  | .earningsBelowAverageMonthly => c.earningsBelowAverageMonthly
+  | .preservesBasicContributoryMonths => c.preservesBasicContributoryMonths
+  | .applicationMade => c.applicationMade
+  | .paymentApproved => c.paymentApproved
+  | .isDeathBenefit => c.isDeathBenefit
+  | .deceasedEntitledPriorToDeath => c.deceasedEntitledPriorToDeath
+  | .appliedByEstateOrEligibleRepresentative => c.appliedByEstateOrEligibleRepresentative
+  | .isEstateApplicant => c.isEstateApplicant
+  | .cancellationRequestedInPrescribedMannerAndTime => c.cancellationRequestedInPrescribedMannerAndTime
+  | .disabilityPensionCeasedByReversal => c.disabilityPensionCeasedByReversal
+  | .disabilityPensionCeasedByRecovery => c.disabilityPensionCeasedByRecovery
+  | .ministerAllowedLongerPeriod => c.ministerAllowedLongerPeriod
+  | .appliedForRetirementPension => c.appliedForRetirementPension
+  | .inPartTimeAttendanceAtSchoolOrUniversity => c.inPartTimeAttendanceAtSchoolOrUniversity
+  | .isChildOfContributor => c.isChildOfContributor
+  | .disabilityPensionPaymentApproved => c.disabilityPensionPaymentApproved
+  | .disabilityPensionCeasedByReachingAge65 => c.disabilityPensionCeasedByReachingAge65
+  | .commencedReceivingRetirementPensionCppOrProvincial => c.commencedReceivingRetirementPensionCppOrProvincial
+  | .section66_1OrSimilarProvincialCancellationApplies => c.section66_1OrSimilarProvincialCancellationApplies
+  | .postRetirementDisabilityBenefitPaymentApproved => c.postRetirementDisabilityBenefitPaymentApproved
+  | .requestsReinstatementUnder70_1 => c.requestsReinstatementUnder70_1
+  | .applicationOnBehalfOfDisabledContributorsChild => c.applicationOnBehalfOfDisabledContributorsChild
+  | .disabledContributorsChildBenefitPaymentApproved => c.disabledContributorsChildBenefitPaymentApproved
+  | .disabledContributorsChildBenefitPayable => c.disabledContributorsChildBenefitPayable
+  | .applicantIsDisabledContributorsChild => c.applicantIsDisabledContributorsChild
+  | .applicantIsPersonOrAgencyToWhomChildBenefitWouldBePayable =>
+      c.applicantIsPersonOrAgencyToWhomChildBenefitWouldBePayable
+
+/-- A typed condition over a `BenefitClaimant`, mirroring `Cond` for
+    `Taxpayer`. No string atoms: leaves are typed `BenefitFact` values
+    or exact `Nat` comparisons for statutory age thresholds, calendar-year
+    regime cutoffs, filing deadlines, and the CPP s. 46(8) two-thirds
+    provinces and two-thirds population consent formula.
+    `deemedDisabledYearAtLeast` is the cpp-disability extension: the
+    calendar year of the s. 42(2) deemed-disabled date is at least `n`,
+    and an unset year (`0`) does not satisfy it. -/
+inductive BenefitCond where
+  | fact : BenefitFact → BenefitCond
+  | ageAtLeast : Nat → BenefitCond
+  | ageBelow : Nat → BenefitCond
+  | commencementYearAtLeast : Nat → BenefitCond
+  | commencementYearBelow : Nat → BenefitCond
+  | benefitPayableYearAtLeast : Nat → BenefitCond
+  | commencedInPriorYear : BenefitCond
+  | monthsAfterDeathAtMost : Nat → BenefitCond
+  | daysAfterNoticeAtMost : Nat → BenefitCond
+  | twoThirdsProvincesAndPopulationConsent : BenefitCond
+  | deemedDisabledYearAtLeast : Nat → BenefitCond
+  | and : BenefitCond → BenefitCond → BenefitCond
+  | or : BenefitCond → BenefitCond → BenefitCond
+  | not : BenefitCond → BenefitCond
+  deriving DecidableEq, Repr
+
+/-- Evaluate a typed federal-benefits condition against a `BenefitClaimant`. -/
+def evalBenefitCond (c : BenefitClaimant) : BenefitCond → Bool
+  | .fact f => benefitFactHolds c f
+  | .ageAtLeast n => n ≤ c.ageYears
+  | .ageBelow n => c.ageYears < n
+  | .commencementYearAtLeast n => n ≤ c.commencementYear
+  | .commencementYearBelow n => 0 < c.commencementYear && c.commencementYear < n
+  | .benefitPayableYearAtLeast n => n ≤ c.benefitPayableYear
+  | .commencedInPriorYear => 0 < c.commencementYear && c.commencementYear < c.currentYear
+  | .monthsAfterDeathAtMost n => c.monthsAfterDeath ≤ n
+  | .daysAfterNoticeAtMost n => c.daysAfterNotice ≤ n
+  | .twoThirdsProvincesAndPopulationConsent =>
+      0 < c.includedProvinces &&
+      2 * c.includedProvinces ≤ 3 * c.consentingProvinces &&
+      0 < c.includedPopulation &&
+      2 * c.includedPopulation ≤ 3 * c.consentingPopulation
+  | .deemedDisabledYearAtLeast n => 0 < c.deemedDisabledYear && n ≤ c.deemedDisabledYear
+  | .and a b => evalBenefitCond c a && evalBenefitCond c b
+  | .or a b => evalBenefitCond c a || evalBenefitCond c b
+  | .not a => !evalBenefitCond c a
+/-- One insolvency matter the surplus-income conditions are
+    predicates over: the event that fixes the date of the
+    bankruptcy, the amount asked about, and the acts and
+    day counts s. 68 names. Day counts are whole days after
+    the reference day. Day 0 is that day itself, and a
+    count of zero means the act is not after that day.
+    `daysAfterTrusteeInformedCreditor` is counted from the
+    day the trustee informed the creditor of the amount
+    fixed under subsection 68(4) or (5.1).
+    `daysAfterThirtyDayPeriodEnds` is counted from the day
+    the thirty-day period in subsection 68(7) ends. -/
+structure InsolvencyMatter where
+  daysAfterTrusteeInformedCreditor : Nat
+  daysAfterThirtyDayPeriodEnds : Nat
+  bankruptcyOrderGranted : Bool
+  assignmentFiled : Bool
+  assignmentDeemed : Bool
+  earnedOrReceivedBetweenBankruptcyAndDischarge : Bool
+  revenueOfWhateverNature : Bool
+  wrongfulDismissalDamages : Bool
+  payEquitySettlement : Bool
+  workersCompensationAmount : Bool
+  giftLegacyInheritanceOrOtherWindfall : Bool
+  trusteeFixedAnotherAmountUnder68_5_1 : Bool
+  trusteeAndBankruptNotInAgreement : Bool
+  sentWithoutDelay : Bool
+  inPrescribedForm : Bool
+  trusteeInformedCreditorOfFixedAmount : Bool
+  creditorRequestedMediation : Bool
+  trusteeSentMediationRequest : Bool
+  officialReceiverRequestedApplication : Bool
+  trusteeHasNotImplementedRecommendationUnder68_5 : Bool
+  bankruptEntitledToReceiveMoneyFromPerson : Bool
+  orderServedUnder68_13 : Bool
+  bankruptIndividualRequiredToPayEstate : Bool
+  oppositionToAutomaticDischargeFiled : Bool
+  onDayWouldHaveBeenAutomaticallyDischarged : Bool
+  deriving DecidableEq, Repr
+
+/-- A named yes-or-no fact about an insolvency matter.
+    The vocabulary is the facts the first surplus-income
+    slice turns on. A leaf is one of these constructors,
+    never a string. -/
+inductive InsolvencyFact where
+  | bankruptcyOrderGranted
+  | assignmentFiled
+  | assignmentDeemed
+  | earnedOrReceivedBetweenBankruptcyAndDischarge
+  | revenueOfWhateverNature
+  | wrongfulDismissalDamages
+  | payEquitySettlement
+  | workersCompensationAmount
+  | giftLegacyInheritanceOrOtherWindfall
+  | trusteeFixedAnotherAmountUnder68_5_1
+  | trusteeAndBankruptNotInAgreement
+  | sentWithoutDelay
+  | inPrescribedForm
+  | trusteeInformedCreditorOfFixedAmount
+  | creditorRequestedMediation
+  | trusteeSentMediationRequest
+  | officialReceiverRequestedApplication
+  | trusteeHasNotImplementedRecommendationUnder68_5
+  | bankruptEntitledToReceiveMoneyFromPerson
+  | orderServedUnder68_13
+  | bankruptIndividualRequiredToPayEstate
+  | oppositionToAutomaticDischargeFiled
+  | onDayWouldHaveBeenAutomaticallyDischarged
+  deriving DecidableEq, Repr
+
+/-- Whether a named insolvency fact holds of a matter. -/
+def insolvencyFactHolds (m : InsolvencyMatter) : InsolvencyFact → Bool
+  | .bankruptcyOrderGranted => m.bankruptcyOrderGranted
+  | .assignmentFiled => m.assignmentFiled
+  | .assignmentDeemed => m.assignmentDeemed
+  | .earnedOrReceivedBetweenBankruptcyAndDischarge =>
+      m.earnedOrReceivedBetweenBankruptcyAndDischarge
+  | .revenueOfWhateverNature => m.revenueOfWhateverNature
+  | .wrongfulDismissalDamages => m.wrongfulDismissalDamages
+  | .payEquitySettlement => m.payEquitySettlement
+  | .workersCompensationAmount => m.workersCompensationAmount
+  | .giftLegacyInheritanceOrOtherWindfall =>
+      m.giftLegacyInheritanceOrOtherWindfall
+  | .trusteeFixedAnotherAmountUnder68_5_1 =>
+      m.trusteeFixedAnotherAmountUnder68_5_1
+  | .trusteeAndBankruptNotInAgreement =>
+      m.trusteeAndBankruptNotInAgreement
+  | .sentWithoutDelay => m.sentWithoutDelay
+  | .inPrescribedForm => m.inPrescribedForm
+  | .trusteeInformedCreditorOfFixedAmount =>
+      m.trusteeInformedCreditorOfFixedAmount
+  | .creditorRequestedMediation => m.creditorRequestedMediation
+  | .trusteeSentMediationRequest => m.trusteeSentMediationRequest
+  | .officialReceiverRequestedApplication =>
+      m.officialReceiverRequestedApplication
+  | .trusteeHasNotImplementedRecommendationUnder68_5 =>
+      m.trusteeHasNotImplementedRecommendationUnder68_5
+  | .bankruptEntitledToReceiveMoneyFromPerson =>
+      m.bankruptEntitledToReceiveMoneyFromPerson
+  | .orderServedUnder68_13 => m.orderServedUnder68_13
+  | .bankruptIndividualRequiredToPayEstate =>
+      m.bankruptIndividualRequiredToPayEstate
+  | .oppositionToAutomaticDischargeFiled =>
+      m.oppositionToAutomaticDischargeFiled
+  | .onDayWouldHaveBeenAutomaticallyDischarged =>
+      m.onDayWouldHaveBeenAutomaticallyDischarged
+
+/-- A typed insolvency condition. `withinDaysAfterTrusteeInformed n`
+    holds when the act is on a day that is after the day the
+    trustee informed the creditor and at most `n` days after
+    it (`0 < days ≤ n`). The reference day itself does not
+    count: a time expressed to begin after a specified day
+    does not include that day. `withinDaysAfterThirtyDayPeriodEnds`
+    is the same comparison counted from the day the thirty-day
+    period ends. There is no string atom. -/
+inductive InsolvencyCond where
+  | fact : InsolvencyFact → InsolvencyCond
+  | withinDaysAfterTrusteeInformed : Nat → InsolvencyCond
+  | withinDaysAfterThirtyDayPeriodEnds : Nat → InsolvencyCond
+  | and : InsolvencyCond → InsolvencyCond → InsolvencyCond
+  | or : InsolvencyCond → InsolvencyCond → InsolvencyCond
+  | not : InsolvencyCond → InsolvencyCond
+  deriving DecidableEq, Repr
+
+/-- Evaluate a typed insolvency condition against a matter. -/
+def evalInsolvencyCond (m : InsolvencyMatter) : InsolvencyCond → Bool
+  | .fact f => insolvencyFactHolds m f
+  | .withinDaysAfterTrusteeInformed n =>
+      (0 < m.daysAfterTrusteeInformedCreditor)
+        && (m.daysAfterTrusteeInformedCreditor ≤ n)
+  | .withinDaysAfterThirtyDayPeriodEnds n =>
+      (0 < m.daysAfterThirtyDayPeriodEnds)
+        && (m.daysAfterThirtyDayPeriodEnds ≤ n)
+  | .and a b => evalInsolvencyCond m a && evalInsolvencyCond m b
+  | .or a b => evalInsolvencyCond m a || evalInsolvencyCond m b
+  | .not a => !evalInsolvencyCond m a
+/-- Statutory loss or carryover class under s. 111(1) of the Income Tax Act (I-3.3). -/
+inductive LossKind where
+  | nonCapitalLoss          -- s. 111(1)(a): 20 preceding / 3 following
+  | rife                    -- s. 111(1)(a.1): indefinite preceding only
+  | netCapitalLoss          -- s. 111(1)(b): indefinite preceding / 3 following
+  | restrictedFarmLoss      -- s. 111(1)(c): 20 preceding / 3 following
+  | farmLoss                -- s. 111(1)(d): 20 preceding / 3 following
+  | limitedPartnershipLoss  -- s. 111(1)(e): indefinite preceding only
+  deriving DecidableEq, Repr
+
+/-- Signed taxation-year offset of a loss relative to the year of claim.
+    `preceding y` and `following y` require `1 ≤ y` in evaluation so a zero
+    argument cannot masquerade as a prior or subsequent taxation year. -/
+inductive LossYearOffset where
+  | sameYear
+  | preceding (years : Nat)
+  | following (years : Nat)
+  deriving DecidableEq, Repr
+
+/-- Typed statutory facts for Income Tax Act loss carryovers, ordering, and
+    loss restriction events (I-3.3, ss. 111, 111.1, 251.2(3), 256(8)).
+    No string atoms: every fact is an explicit constructor grounded in both
+    English and French statutory text. -/
+inductive LossFact where
+  -- s. 111(1) caps
+  | withinRifeExcessPlusReceivedCapacityCap
+  | withinFarmingBusinessIncomeCap
+  | withinNetAtRiskAmountCap
+  -- s. 111(2) year of death
+  | taxpayerDiedInTaxationYear
+  | computingYearOfDeath
+  | computingImmediatelyPrecedingYearOfDeath
+  -- s. 111(3) non-duplication and FIFO ordering prohibition triggers
+  -- (`earlierYearSameClassLossesRemainUndeducted` means earlier-year
+  -- deductible losses of the same class under s. 111(3)(b)(i)-(v))
+  | claimedAmountExceedsUndeductedBalance
+  | earlierYearSameClassLossesRemainUndeducted
+  -- ss. 111(4)-(5.5) loss restriction events
+  | subjectToLossRestrictionEvent
+  | lossCrossesLreBoundary
+  | isBusinessLossPortion
+  | businessCarriedOnForProfitThroughout
+  | withinSameOrSimilarBusinessIncome
+  | preLreUccExceedsFmvPlusCcaOrTerminalLoss
+  | becomesOrCeasesToBeTaxExemptAtLre
+  | mainReasonForLreIsToTriggerWriteDown
+  -- ss. 111(9), 111(12), 111.1(1)-(2)
+  | notResidentInCanadaDuringYearOrPart
+  | owesForeignCurrencyDebt
+  | repaymentWouldYieldCapitalGainOrLoss
+  | taxpayerIsIndividual
+  | gainPortionDeductedUnderS110_61
+  | gainPortionDeductedUnderS110_62
+  -- s. 251.2(3)(a)-(f) exempt trust equity acquisitions
+  | trustExceptionParaA_AffiliatedOrDeath
+  | trustExceptionParaB_VariationAffiliated
+  | trustExceptionParaC_CleanAcquirerTransfer
+  | trustExceptionParaD_SameControllerTransfer
+  | trustExceptionParaE_PreMarch21_2013Agreement
+  | trustExceptionParaF_InvestmentFund
+  -- s. 256(8)(a)-(e) anti-avoidance deemed exercise of para. 251(5)(b) share right
+  | acquiredPara251_5_bShareRight
+  | mainPurposeAvoidLossLimit_256_8_a
+  | mainPurposeAvoidAntiAvoidance_256_8_b
+  | mainPurposeAvoidItcDef_256_8_c
+  | mainPurposeAvoidS251_1_256_8_d
+  | mainPurposeAffectS80_256_8_e
+  deriving DecidableEq, Repr
+
+/-- Typed case fixture for evaluating Income Tax Act loss carryover and
+    loss restriction event conditions. -/
+structure LossCase where
+  lossKind : LossKind := .nonCapitalLoss
+  yearOffset : LossYearOffset := .sameYear
+  facts : List LossFact := []
+  deriving DecidableEq, Repr
+
+/-- Test whether a typed ITA loss carryover fact holds. -/
+def lossFactHolds (c : LossCase) (f : LossFact) : Bool :=
+  c.facts.contains f
+
+/-- Typed condition AST for Income Tax Act loss carryovers and loss
+    restriction events (I-3.3, ss. 111, 111.1, 251.2(3), 256(8)).
+    Additive to `Cond`; existing ITA blocks are unchanged. -/
+inductive LossCond where
+  | lossKindIs : LossKind → LossCond
+  | offsetPrecedingAny : LossCond
+  | offsetPrecedingAtMost : Nat → LossCond
+  | offsetFollowingAtMost : Nat → LossCond
+  | hasFact : LossFact → LossCond
+  | and : LossCond → LossCond → LossCond
+  | or : LossCond → LossCond → LossCond
+  | not : LossCond → LossCond
+  deriving DecidableEq, Repr
+
+/-- Kernel-reducible evaluator for `LossCond`. -/
+def evalLossCond (c : LossCase) : LossCond → Bool
+  | .lossKindIs k => c.lossKind == k
+  | .offsetPrecedingAny =>
+      match c.yearOffset with
+      | .preceding y => 1 ≤ y
+      | _ => false
+  | .offsetPrecedingAtMost maxY =>
+      match c.yearOffset with
+      | .preceding y => 1 ≤ y && y ≤ maxY
+      | _ => false
+  | .offsetFollowingAtMost maxY =>
+      match c.yearOffset with
+      | .following y => 1 ≤ y && y ≤ maxY
+      | _ => false
+  | .hasFact f => lossFactHolds c f
+  | .and a b => evalLossCond c a && evalLossCond c b
+  | .or a b => evalLossCond c a || evalLossCond c b
+  | .not a => !(evalLossCond c a)
+/-- Taxpayer or person entity kind for Income Tax Act Part I administration
+    rules (ss. 150(1), 150(1.1), 162(7), 165(1)): distinguishes individuals,
+    graduated rate estates, other estates/trusts, corporations, corporate
+    registered charities (s. 150(1.1)(a)), charitable trusts that are
+    registered charities (filing under s. 150(1)(c) as trusts, exempt under
+    s. 162(7), not covered by s. 150(1.1)(a)), and partnerships. -/
+inductive AdminEntityKind where
+  | individual
+  | graduatedRateEstate
+  | otherEstateOrTrust
+  | corporation
+  | registeredCharityCorp
+  | registeredCharityTrust
+  | partnership
+  deriving DecidableEq, Repr
+
+/-- Typed statutory facts for Income Tax Act Part I administration, filing,
+    assessment, interest, penalties, refunds, objections, Tax Court appeals,
+    taxpayer relief, record retention, and information requirements
+    (I-3.3, ss. 150, 152, 158, 161-166.1, 169, 220, 230, 231.2).
+    No string atoms: every fact is an explicit constructor grounded in
+    both the English and French statutory text. -/
+inductive AdminFact where
+  -- Filing duties and exceptions (ss. 150(1), 150(1.1), 150(2))
+  | exemptUnderS150_1_1
+  | corpMeetsS150_1_aTrigger
+  | designatedPersonUnderS150_1_e
+  | s150_1_2OverrideApplies
+  | registeredCharityThroughoutYear
+  | partITaxPayableForYear
+  | residentWithGainOrCapitalDisposition
+  | nonResidentWithNonExcludedGainOrTcpDisposition
+  | positiveHbpOrLlpBalanceAtYearEnd
+  | ministerSentDemandForReturn
+  -- Assessments and reassessments (ss. 152(2), 152(4), 158)
+  | ministerExaminedReturn
+  | withinNormalReassessmentPeriod
+  | ministerNotifyingNoTaxPayable
+  | s152_4_a_MisrepFraudOrWaiver
+  | s152_4_b_to_b95_ExtendedException
+  | s152_4_c_or_c1_AdditionalWaiver
+  | s152_4_d_ProvincialReassessment
+  | ministerMailedNoticeOfAssessmentPayable
+  -- Interest and penalties (ss. 161(1), 162(1), 162(2), 162(7), 163(1.1))
+  | afterBalanceDueDay
+  | totalTaxesPayableExceedAmountsPaidAndApplied
+  | failedToFileAsRequiredByS150_1
+  | priorS162_1Or2PenaltyIn3PrecedingYears
+  | failedToFileRequiredInfoReturn
+  | failedToComplyWithStatutoryDuty
+  | otherPenaltyProvisionAppliesOutsideCarveout
+  | liableToPenaltyUnderS163_1
+  -- Refunds (s. 164(1)(b) mandatory duty)
+  | returnFiledWithin3YearsOfYearEnd
+  | noticeOfAssessmentSent
+  | writtenRefundApplicationWithinS152_4Excl4a
+  -- Objections, extensions, and Tax Court appeals (ss. 165(1), 165(3), 166.1(1), 166.1(7), 169(1))
+  | noticeOfObjectionInWritingWithReasonsAndFacts
+  | assessmentIsForTaxationYear
+  | withinOneYearAfterFilingDueDate
+  | ministerReceivedNoticeOfObjectionUnderS165
+  | timeExpiredWithoutS165ObjectionOrS245_6Request
+  | extensionAppWithinOneYearOfExpiry
+  | unableToActOrInstructWithinLimit
+  | hadBonaFideIntentionWithinLimit
+  | justAndEquitableToGrantExtension
+  | extensionAppMadeAsSoonAsPermitted
+  | servedNoticeOfObjectionUnderS165
+  | ministerConfirmedOrReassessed
+  | ministerNotifiedDispositionOfObjection
+  -- Taxpayer relief, records, and information requirements (ss. 220(3.1), 230(4), 231.2(1))
+  | ministerActsOnOwnInitiative
+  | taxpayerOrPartnershipAppliedForRelief
+  | requiredByS230ToKeepRecords
+  | relatesToUnnamedPersons
+  | hasS231_2_3JudicialAuthorization
+  | purposeIsActAdminOrEnforcement
+  | purposeIsListedInternationalAgreement
+  | purposeIsTaxTreaty
+  deriving DecidableEq, Repr
+
+/-- Typed case fixture for evaluating Income Tax Act Part I administration
+    conditions. `ministerActionYearsAfterYearEnd` counts calendar years after
+    tax year / fiscal period end when the Minister acts on own initiative under
+    s. 220(3.1); `reliefApplicationYearsAfterYearEnd` counts calendar years
+    after year end when the taxpayer or partnership makes the s. 220(3.1)
+    application (which the Minister may decide after year 10). -/
+structure AdminCase where
+  entityKind : AdminEntityKind := .individual
+  daysSinceAssessmentNotice : Nat := 999
+  daysSinceConfirmationNotice : Nat := 999
+  completeDaysElapsedSinceObjection : Nat := 0
+  ministerActionYearsAfterYearEnd : Nat := 99
+  reliefApplicationYearsAfterYearEnd : Nat := 99
+  facts : List AdminFact := []
+  deriving DecidableEq, Repr
+
+/-- Test whether a typed ITA administration fact holds. -/
+def adminFactHolds (c : AdminCase) (f : AdminFact) : Bool :=
+  c.facts.contains f
+
+/-- Typed condition AST for Income Tax Act Part I administration rules
+    (I-3.3, ss. 150, 152, 158, 161-166.1, 169, 220, 230, 231.2).
+    Additive to `Cond`; existing ITA blocks are unchanged. -/
+inductive AdminCond where
+  | entityKindIs : AdminEntityKind → AdminCond
+  | hasFact : AdminFact → AdminCond
+  | daysSinceAssessmentNoticeAtMost : Nat → AdminCond
+  | daysSinceConfirmationNoticeAtMost : Nat → AdminCond
+  | completeDaysElapsedSinceObjectionAtLeast : Nat → AdminCond
+  | ministerActionYearsAtMost : Nat → AdminCond
+  | reliefApplicationYearsAtMost : Nat → AdminCond
+  | and : AdminCond → AdminCond → AdminCond
+  | or : AdminCond → AdminCond → AdminCond
+  | not : AdminCond → AdminCond
+  deriving DecidableEq, Repr
+
+/-- Kernel-reducible evaluator for `AdminCond`. -/
+def evalAdminCond (c : AdminCase) : AdminCond → Bool
+  | .entityKindIs k => c.entityKind == k
+  | .hasFact f => adminFactHolds c f
+  | .daysSinceAssessmentNoticeAtMost d => c.daysSinceAssessmentNotice ≤ d
+  | .daysSinceConfirmationNoticeAtMost d => c.daysSinceConfirmationNotice ≤ d
+  | .completeDaysElapsedSinceObjectionAtLeast d => d ≤ c.completeDaysElapsedSinceObjection
+  | .ministerActionYearsAtMost y => c.ministerActionYearsAfterYearEnd ≤ y
+  | .reliefApplicationYearsAtMost y => c.reliefApplicationYearsAfterYearEnd ≤ y
+  | .and a b => evalAdminCond c a && evalAdminCond c b
+  | .or a b => evalAdminCond c a || evalAdminCond c b
+  | .not a => !(evalAdminCond c a)
+/-- Schedule II prescribed CCA classes encoded in `ita-cca` (ITR s. 1100(1)(a)
+    subparagraphs (i), (viii), (x), (xii), (xii.1), (xxxvi), (xxxix), (xl))
+    plus `otherClass` for remaining Schedule II classes. -/
+inductive CcaScheduleIIClass where
+  | class1
+  | class8
+  | class10
+  | class12
+  | class14_1
+  | class50
+  | class53
+  | class54
+  | otherClass
+  deriving DecidableEq, Repr
+
+/-- Typed statutory facts for Capital Cost Allowance across the Income Tax Act
+    (I-3.3, ss. 13, 20) and Income Tax Regulations (C.R.C., c. 945, ss. 1100-1101).
+    No string atoms: every fact is an explicit constructor grounded in both
+    English and French statutory and regulatory text. -/
+inductive CcaFact where
+  -- s. 20(1)(a) CCA permission
+  | allowedByPartXIRegulation
+  | applicableToBusinessOrPropertySource
+  -- ss. 20(16), 20(16.1), 13(1), 13(2) terminal loss and recapture
+  | uccAtoD1ExceedsEtoKAtYearEnd
+  | noLongerOwnsAnyPropertyOfClass
+  | uccEtoKExceedsAtoD1AtYearEnd
+  | isPassengerVehicleCostExceedingThreshold
+  | designatedImmediateExpensingPropertyUnder1104_3_1
+  | formerPropertyDeemedOwnedUnderS13_4_3
+  | similarPropertyAcquiredWithin24m
+  | similarPropertyOwnedAtYearEnd
+  | ceasedCarryingOnClass14_1Business
+  -- s. 13(4) replacement property deferral
+  | formerPropertyDispositionProducesFOrG
+  | electsS13_4InAcquisitionYearReturn
+  | involuntaryDispositionUnder13_21_b_to_d
+  | acquiredReplacementWithin24mWindow
+  | isFormerBusinessProperty
+  | acquiredReplacementWithin12mWindow
+  -- ss. 13(7), 13(7.1), 13(7.2) change of use and government assistance
+  | changeOfUseOrMixedUseUnderS13_7_a_to_d
+  | s80ReducedCapitalCost
+  | deductedItcListedInS13_7_1
+  | receivedOrEntitledToPublicAssistance
+  | assistanceExcludedUnderS13_7_1_a_to_b2
+  | isTrustBeneficiary
+  | isPartnershipMember
+  | receivedOrEntitledToPublicAssistanceForEntityDepreciableProperty
+  -- ss. 13(26)-(29), 13(34) available for use and goodwill
+  | isCertifiedProduction
+  | propertyAvailableForUse
+  | isBuildingOrPartOfBuilding
+  | isPrincipalRentBuilding
+  | acquiredInParticularYearOrLaterS13_29
+  | propertyPartOfProject
+  | electsS13_29InPrescribedForm
+  | carriesOnParticularBusiness
+  -- ITR ss. 1100, 1101
+  | propertyInScheduleIIClassEnumeratedIn1100_1_a
+  | deductionUnderExcludedShortYearProvision
+  | classIncludesRentalPropertyOwnedByTaxpayer
+  | classIsLeasingPropertyOwnedByTaxpayer
+  | multiplePropertiesInSameScheduleIIClass
+  | oneAcquiredForABusiness
+  | anotherAcquiredForDifferentBusinessOrProperty
+  deriving DecidableEq, Repr
+
+/-- Typed case fixture for evaluating Capital Cost Allowance conditions across
+    the Income Tax Act and Income Tax Regulations. `taxationYearMonths` counts
+    months in the taxation year for ITR s. 1100(3) short-year proration with
+    partial months rounded up so any valid stub year (including one shorter
+    than one month) satisfies `1 ≤ m < 12`, while `0` is guarded as invalid. -/
+structure CcaCase where
+  scheduleIIClass : CcaScheduleIIClass := .otherClass
+  taxationYearMonths : Nat := 12
+  facts : List CcaFact := []
+  deriving DecidableEq, Repr
+
+/-- Test whether a typed CCA statutory or regulatory fact holds. -/
+def ccaFactHolds (c : CcaCase) (f : CcaFact) : Bool :=
+  c.facts.contains f
+
+/-- Typed condition AST for Capital Cost Allowance (`ita-cca`, I-3.3 ss. 13, 20
+    and C.R.C., c. 945 ss. 1100-1101). Additive to `Cond`; existing blocks are
+    unchanged. -/
+inductive CcaCond where
+  | scheduleIIClassIs : CcaScheduleIIClass → CcaCond
+  | taxationYearMonthsBelow : Nat → CcaCond
+  | hasFact : CcaFact → CcaCond
+  | and : CcaCond → CcaCond → CcaCond
+  | or : CcaCond → CcaCond → CcaCond
+  | not : CcaCond → CcaCond
+  deriving DecidableEq, Repr
+
+/-- Kernel-reducible evaluator for `CcaCond`. -/
+def evalCcaCond (c : CcaCase) : CcaCond → Bool
+  | .scheduleIIClassIs cls => c.scheduleIIClass == cls
+  | .taxationYearMonthsBelow m => 1 ≤ c.taxationYearMonths && c.taxationYearMonths < m
+  | .hasFact f => ccaFactHolds c f
+  | .and a b => evalCcaCond c a && evalCcaCond c b
+  | .or a b => evalCcaCond c a || evalCcaCond c b
+  | .not a => !(evalCcaCond c a)
+/-- Foreign affiliate surplus bucket prescribed under Income Tax Regulations
+    Part LIX (ss. 5900–5907) for dividends received from a foreign affiliate
+    (ITA ss. 91(5) and 113(1)(a), (a.1), (b), (c), (d)). `noSurplus` represents
+    a dividend portion not prescribed to be paid out of any of the four
+    surplus accounts (or a non-foreign-affiliate case). -/
+inductive ForeignSurplusBucket where
+  | noSurplus
+  | exemptSurplus
+  | hybridSurplus
+  | taxableSurplus
+  | preAcquisitionSurplus
+  deriving DecidableEq, Repr
+
+/-- Atomic statutory facts for the Income Tax Act (`I-3.3`) international
+    regime: Part XIII non-resident withholding tax (ss. 212–218.3) and
+    foreign affiliate rules (ss. 90–95, 113). Each constructor corresponds
+    to a statutory element in the verbatim English and French Act texts. -/
+inductive IntlFact where
+  | payeeIsNonResident
+  | payerIsCanadianResidentOrDeemed
+  | payerIsCanadianResidentCorp
+  | payerIsNonResident
+  | payerIsPartnership
+  | payeeIsPartnership
+  | payeeIsCanadianPartnership
+  | isForPartXIII
+  | isForSection216
+  | paymentInS212_1Paragraph
+  | isTaxableDividend
+  | isCapitalGainsDividend
+  | isCapitalDividend
+  | isMotionPictureFilmRight
+  | isTelevisionReproductionRight
+  | isSolelyCanadianNewsProgram
+  | relatesToCanadianUseOrReproduction
+  | isNonResidentIndividualActor
+  | isCorpRelatedToNonResidentActor
+  | paidForCanadianFilmVideoActingServices
+  | deductibleUnderS96_1_fg
+  | s212_13Applies
+  | deductibleFromNonTreatyProtectedCanadianSource
+  | deductibleUnderS216PartI
+  | nonResidentDisposesSubjectCorpSharesToCanadianPurchaser
+  | nonArmsLengthWithPurchaser
+  | nonArmsLengthSolelyDueToS251_5_bRight
+  | subjectConnectedWithPurchaserAfterDisposition
+  | s212_1_sub1GateMet
+  | taxPayableUnderS212
+  | partIWouldRequireInclusionUnderS214_3
+  | payerPaysCreditsOrProvidesAmount
+  | taxPayableUnderPartXIII
+  | taxWouldBePayableIgnoringS94_3_a_viiiAndS216_1_1
+  | payerFailedToWithholdUnderS215
+  | receivedCanadianRealPropertyRent
+  | receivedCanadianTimberRoyalty
+  | filedPartIReturnInPrescribedForm
+  | filedS216_4Undertaking
+  | hasS217CanadianBenefits
+  | filedPartIReturn
+  | electedS217InReturn
+  | payeeIsNonResidentInvestor
+  | holdsCanadianPropertyMutualFundInvestment
+  | paidAssessableDistribution
+  | taxpayerIsCanadianResident
+  | taxpayerIsCanadianResidentCorp
+  | receivedDividendOnOwnedNonResidentCorpShare
+  | s15_2Applies
+  | specifiedDebtorReceivedLoanOrIndebted
+  | creditorIsForeignAffiliate
+  | creditorIsPartnershipWithForeignAffiliateMember
+  | ownsShareOfCfa
+  | cfaYearEndsInTaxpayerYear
+  | hasS91_1IncomeInclusion
+  | receivedDividendOnCurrentOrFormerCfaShare
+  | ownsShareOfForeignAffiliate
+  | foreignAffiliateShareDisposedByCanadianCorp
+  | foreignAffiliateShareDisposedByAnotherForeignAffiliate
+  | electedS93_1InPrescribedManner
+  | electedAmountNotExceedingGain
+  | receivedDividendOnOwnedForeignAffiliateShare
+  | paidNonBusinessIncomeTaxOnTaxableSurplusDividend
+  deriving DecidableEq, Repr
+
+/-- Typed case record for evaluating ITA international (`I-3.3`, Part XIII
+    and foreign affiliate) conditions.
+    - `monthsAfterYearEnd`: smallest `n` such that the return is filed on or
+      before the day `n` months after taxation year-end (`0` = filed on
+      year-end; `6` = on or before the 6-month limit for ss. 216(1) with a
+      s. 216(4) undertaking and 217(2); `24` = on or before the 2-year limit
+      for s. 216(1) without a s. 216(4) undertaking).
+    - `fapiInclusionYearsAgo`: years elapsed since the s. 91(1) FAPI inclusion
+      (`0` = current taxation year; `1..5` = the 5 immediately preceding
+      taxation years under s. 91(4); `≥ 6` = outside the lookback window). -/
+structure IntlCase where
+  surplusBucket : ForeignSurplusBucket := .noSurplus
+  monthsAfterYearEnd : Nat := 0
+  fapiInclusionYearsAgo : Nat := 0
+  facts : List IntlFact := []
+  deriving DecidableEq, Repr
+
+/-- Whether an atomic international-tax fact holds for a case. -/
+def intlFactHolds (c : IntlCase) (f : IntlFact) : Bool :=
+  c.facts.contains f
+
+/-- Typed condition language for ITA international provisions (`ita-international`,
+    `I-3.3` Part XIII ss. 212–218.3 and foreign affiliates ss. 90–95, 113). -/
+inductive IntlCond where
+  | hasFact : IntlFact → IntlCond
+  | hasSurplusBucket : ForeignSurplusBucket → IntlCond
+  | monthsAfterYearEndAtMost : Nat → IntlCond
+  | fapiInclusionYearsAgoAtMost : Nat → IntlCond
+  | and : IntlCond → IntlCond → IntlCond
+  | or : IntlCond → IntlCond → IntlCond
+  | not : IntlCond → IntlCond
+  deriving DecidableEq, Repr
+
+/-- Evaluate a typed ITA international condition against an `IntlCase`. -/
+def evalIntlCond (c : IntlCase) : IntlCond → Bool
+  | .hasFact f => intlFactHolds c f
+  | .hasSurplusBucket b => c.surplusBucket == b
+  | .monthsAfterYearEndAtMost n => c.monthsAfterYearEnd ≤ n
+  | .fapiInclusionYearsAgoAtMost n => c.fapiInclusionYearsAgo ≤ n
+  | .and a b => evalIntlCond c a && evalIntlCond c b
+  | .or a b => evalIntlCond c a || evalIntlCond c b
+  | .not a => !evalIntlCond c a
+/-! Canada Pension Plan contributions (Part I). `Cond` tests a
+taxpayer's age and whether the taxpayer was resident throughout
+the year. It has no calendar-year test, and a contribution
+condition is about a year, a dollar amount, a count of working
+days, or a fact about an employer, a province, a sect, or an
+appeal. Those facts are not benefit-claimant facts, so they are
+not added to `Taxpayer` or to a benefits scenario. This block
+adds its own scenario, in the same additive pattern: one
+structure, named facts, comparisons, and `and` / `or` / `not`.
+No constructor carries a string. -/
+
+/-- One contributions scenario: the year a provision speaks of,
+the cash remuneration and working days in that year, and the
+yes-or-no facts the Part I conditions turn on. A field that a
+scenario does not use stays at its default. `year = 0` is not a
+calendar year under this Act; every year test fails on it. -/
+structure ContributionCase where
+  year : Nat := 0
+  cashRemuneration : Nat := 0
+  workingDays : Nat := 0
+  noticeGivenAsInParagraph3_1_b : Bool := false
+  legislatureProvidedForPlanAndAssumptionInTime : Bool := false
+  agreementUnderSubsection4_3InForce : Bool := false
+  employmentInParagraph6_2_aIndustries : Bool := false
+  termsProvideForCashRemuneration : Bool := false
+  residentInCanadaForItaDuringYear : Bool := false
+  hasContributorySelfEmployedEarnings : Bool := false
+  sectExistedInCanadaOn1966Jan1 : Bool := false
+  sectMaintainedTenetsSince1966Jan1 : Bool := false
+  electionMadeUnderSubsection13_3 : Bool := false
+  isIndianAsDefinedInIndianAct : Bool := false
+  withinExtentProvidedByRegulations : Bool := false
+  prescribedRegulatoryConditionsMet : Bool := false
+  excessPaymentFromClericalAdministrativeOrSystemError : Bool := false
+  employerElectedBeforeEndOfThirdYear : Bool := false
+  employeeRepaidOrArrangedBeforeEndOfThirdYear : Bool := false
+  noCorrectingReturnFiledBeforeElection : Bool := false
+  ministerSpecifiedConditionsMet : Bool := false
+  appealAddressedToAssistantDirectorAndDeliveredOrMailed : Bool := false
+  deriving DecidableEq, Repr
+
+/-- A named yes-or-no fact about a contributions scenario.
+    Each constructor is one statutory fact. A status another
+    rule defines keeps its criteria on that rule. -/
+inductive ContributionFact where
+  /-- s. 3(2): notice in writing as described in paragraph (b)
+      of the definition in subsection 3(1) was given. -/
+  | noticeGivenAsInParagraph3_1_b
+  /-- s. 3(2): the legislature provided by law for the plan
+      described in that paragraph and for the assumption of the
+      obligations, not later than twelve months before the first
+      day of the third year following the notice year. -/
+  | legislatureProvidedForPlanAndAssumptionInTime
+  /-- s. 4(3): an agreement under that subsection is in force
+      for the employment. s. 4(2) applies subject to it. -/
+  | agreementUnderSubsection4_3InForce
+  /-- s. 6(2)(a): employment in agriculture or an agricultural
+      enterprise, horticulture, fishing, hunting, trapping,
+      forestry, logging or lumbering. -/
+  | employmentInParagraph6_2_aIndustries
+  /-- s. 6(2)(a), the working-day limb: the employment is on
+      terms providing for payment of cash remuneration. -/
+  | termsProvideForCashRemuneration
+  /-- s. 10(1): the individual is resident in Canada for the
+      purposes of the Income Tax Act during the year. This is
+      not `Cond.residentThroughout`. -/
+  | residentInCanadaForItaDuringYear
+  /-- s. 10(1): the individual has contributory self-employed
+      earnings for the year. What that amount is is s. 13. -/
+  | hasContributorySelfEmployedEarnings
+  /-- s. 11(6)(a)(iii), first limb: the sect was in existence
+      in Canada on January 1, 1966. -/
+  | sectExistedInCanadaOn1966Jan1
+  /-- s. 11(6)(a)(iii), second limb: the sect has maintained
+      the tenets, teachings and practices of subparagraphs (i)
+      and (ii) since that date. -/
+  | sectMaintainedTenetsSince1966Jan1
+  /-- s. 13(3.1) and (3.2): the person or their representative
+      has made an election under subsection 13(3). -/
+  | electionMadeUnderSubsection13_3
+  /-- s. 14(c): the person is an Indian as defined in the
+      Indian Act. -/
+  | isIndianAsDefinedInIndianAct
+  /-- s. 14(c): the income is included to the extent the
+      regulations provide. The dollar quantum of that extent
+      is fixed by the regulations, not by this fact. -/
+  | withinExtentProvidedByRegulations
+  /-- s. 14(c): the conditions prescribed by those regulations
+      are met. -/
+  | prescribedRegulatoryConditionsMet
+  /-- s. 21.01(1): the excess payment was paid as a result of
+      a clerical, administrative or system error. -/
+  | excessPaymentFromClericalAdministrativeOrSystemError
+  /-- s. 21.01(1)(a)(i): before the end of the third year after
+      the calendar year of the deduction, the employer elects
+      to have the section apply. -/
+  | employerElectedBeforeEndOfThirdYear
+  /-- s. 21.01(1)(a)(ii): before that same time, the employee
+      has repaid, or arranged to repay, the employer. -/
+  | employeeRepaidOrArrangedBeforeEndOfThirdYear
+  /-- s. 21.01(1)(b): the employer has not filed an information
+      return correcting for the excess payment before the
+      election. -/
+  | noCorrectingReturnFiledBeforeElection
+  /-- s. 21.01(1)(c): any additional conditions specified by
+      the Minister are met. -/
+  | ministerSpecifiedConditionsMet
+  /-- s. 27.2(2): the appeal is addressed to the Assistant
+      Director of Appeals in a Tax Services Office of the
+      Canada Revenue Agency and delivered or mailed to that
+      office. -/
+  | appealAddressedToAssistantDirectorAndDeliveredOrMailed
+  deriving DecidableEq, Repr
+
+/-- Whether a named contributions fact holds of a scenario. -/
+def contributionFactHolds (c : ContributionCase) : ContributionFact → Bool
+  | .noticeGivenAsInParagraph3_1_b => c.noticeGivenAsInParagraph3_1_b
+  | .legislatureProvidedForPlanAndAssumptionInTime =>
+      c.legislatureProvidedForPlanAndAssumptionInTime
+  | .agreementUnderSubsection4_3InForce => c.agreementUnderSubsection4_3InForce
+  | .employmentInParagraph6_2_aIndustries => c.employmentInParagraph6_2_aIndustries
+  | .termsProvideForCashRemuneration => c.termsProvideForCashRemuneration
+  | .residentInCanadaForItaDuringYear => c.residentInCanadaForItaDuringYear
+  | .hasContributorySelfEmployedEarnings => c.hasContributorySelfEmployedEarnings
+  | .sectExistedInCanadaOn1966Jan1 => c.sectExistedInCanadaOn1966Jan1
+  | .sectMaintainedTenetsSince1966Jan1 => c.sectMaintainedTenetsSince1966Jan1
+  | .electionMadeUnderSubsection13_3 => c.electionMadeUnderSubsection13_3
+  | .isIndianAsDefinedInIndianAct => c.isIndianAsDefinedInIndianAct
+  | .withinExtentProvidedByRegulations => c.withinExtentProvidedByRegulations
+  | .prescribedRegulatoryConditionsMet => c.prescribedRegulatoryConditionsMet
+  | .excessPaymentFromClericalAdministrativeOrSystemError =>
+      c.excessPaymentFromClericalAdministrativeOrSystemError
+  | .employerElectedBeforeEndOfThirdYear => c.employerElectedBeforeEndOfThirdYear
+  | .employeeRepaidOrArrangedBeforeEndOfThirdYear =>
+      c.employeeRepaidOrArrangedBeforeEndOfThirdYear
+  | .noCorrectingReturnFiledBeforeElection =>
+      c.noCorrectingReturnFiledBeforeElection
+  | .ministerSpecifiedConditionsMet => c.ministerSpecifiedConditionsMet
+  | .appealAddressedToAssistantDirectorAndDeliveredOrMailed =>
+      c.appealAddressedToAssistantDirectorAndDeliveredOrMailed
+
+/-- A typed contributions condition. Year tests are calendar
+    years (`yearAtLeast` is "that year and each subsequent
+    year", `yearAfter` is "each year after", `yearEq` is "for
+    the year"). Dollar and day tests are strict "less than",
+    in whole dollars and whole working days. Year 0 fails
+    every year test. There is no string atom. -/
+inductive ContributionCond where
+  | fact : ContributionFact → ContributionCond
+  | yearAtLeast : Nat → ContributionCond
+  | yearAfter : Nat → ContributionCond
+  | yearEq : Nat → ContributionCond
+  | cashBelow : Nat → ContributionCond
+  | workingDaysBelow : Nat → ContributionCond
+  | and : ContributionCond → ContributionCond → ContributionCond
+  | or : ContributionCond → ContributionCond → ContributionCond
+  | not : ContributionCond → ContributionCond
+  deriving DecidableEq, Repr
+
+/-- Evaluate a contributions condition against a scenario.
+    Year 0 is unset and fails `yearAtLeast`, `yearAfter` and
+    `yearEq`. Cash of 0 and working days of 0 are real
+    amounts: both are less than the s. 6(2)(a) thresholds. -/
+def evalContributionCond (c : ContributionCase) : ContributionCond → Bool
+  | .fact f => contributionFactHolds c f
+  | .yearAtLeast n => 0 < c.year && n ≤ c.year
+  | .yearAfter n => 0 < c.year && n < c.year
+  | .yearEq n => 0 < c.year && c.year == n
+  | .cashBelow n => c.cashRemuneration < n
+  | .workingDaysBelow n => c.workingDays < n
+  | .and a b => evalContributionCond c a && evalContributionCond c b
+  | .or a b => evalContributionCond c a || evalContributionCond c b
+  | .not a => !evalContributionCond c a
+
 /-- One hand-encoded rule. `provision` is the designation of
     the provision encoded (for example `"25(3)"`); `sectionLabel` is
     its section label in the structural layer (for example
@@ -179,7 +1800,25 @@ def evalExpr (env : List (String × Amount)) : Expr → Amount
     `amounts` is the rule's quantity constants as exact
     values (dates and deadlines are not quantities and live
     in `conditions`); `defLinks` is the ids of the encoded
-    definition rules this rule depends on. -/
+    definition rules this rule depends on. The stage 4a
+    field `cond` defaults to none the same way: it is the
+    provision's conditions lifted into a typed `Cond`,
+    where the rule has been lifted; the prose stays in
+    `conditions` either way. `benefitCond` is the same optional
+    lift for a federal benefits rule, over `BenefitCond`, and
+    also defaults to none. The field `insolvencyCond`
+    defaults to none the same way, for a condition lifted
+    over an `InsolvencyMatter` rather than a `Taxpayer`.
+    It does not replace `cond`. `adminCond` is the additive
+    typed condition field for ITA administration rules. `ccaCond` is the additive
+    typed condition field for Capital Cost Allowance rules. -/
+    
+    where the rule has been lifted; `intlCond` carries the
+    typed `IntlCond` for ITA international rules; the prose
+    stays in `conditions` either way. `contributionCond` is the same
+    kind of optional field for a contributions condition.
+    It defaults to none, and no earlier field changes. -/
+    
 structure Rule where
   id : String
   provision : String
@@ -193,6 +1832,16 @@ structure Rule where
   formula : Option Expr := none
   amounts : List (String × Amount) := []
   defLinks : List String := []
+  cond : Option Cond := none
+  criminalCond : Option CriminalCond := none
+  eiSpecialCond : Option EiSpecialCond := none
+  benefitCond : Option BenefitCond := none
+  insolvencyCond : Option InsolvencyCond := none
+  lossCond : Option LossCond := none
+  adminCond : Option AdminCond := none
+  ccaCond : Option CcaCond := none
+  intlCond : Option IntlCond := none
+  contributionCond : Option ContributionCond := none
   deriving DecidableEq, Repr
 
 /-- All rule ids in the list are distinct. -/
