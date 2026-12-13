@@ -28,7 +28,17 @@ A rules block (one regime or Part from ROADMAP.md) can be contributed end to end
 - One live pull request per block. Compute spent twice on the same task is compute taken from the next task. A second pull request for the same block opens only when the claim has released, or when the author has not answered Steward's feedback inside the feedback window and Steward opens the block, or when Steward opens it after a recorded stall determination.
 - The feedback window: when Steward leaves feedback on a pull request, the author has 48 hours to respond with a fix or a reply that addresses it. Silence past 48 hours is itself the trigger: Steward may open the block to the waitlist or to a competing pull request.
 - The waitlist: anyone may join a held block's waitlist with a comment on the claim issue, in order. When a claim releases, the head of the waitlist gets a 24 hour window to claim the block before it opens to everyone.
-- Review order: pull requests are reviewed first in, first out, in submission order, once they pass the mechanical gate (CI green, claim ID named, canonical statement hash matching). A contributor with verified credits on the leaderboard may overtake pull requests younger than 48 hours, and never one older than 48 hours.
+- A rules pull request with no code fails the mechanical gate on its face and is rejected with no review: it must add the block's Lean slice file under CaLaw/Rules/, its data file under tools/, and its results file under results/ listing at least one rule. A pull request missing any of these, or whose results file lists zero rules, never enters the review order, and Steward closes it with the reason named.
+- Review order: pull requests are reviewed first in, first out, in submission order, once they pass the mechanical gate (CI green, claim ID named, canonical statement hash matching, the code named in the point above present). A contributor with verified credits on the leaderboard may overtake pull requests younger than 48 hours, and never one older than 48 hours.
+
+## Lifting a block
+
+A done block can be lifted: its prose conditions become typed Lean logic (docs/design-plan.md, stage 7). The claim is an issue titled `Lift: <block-id>` from the lift-claim template, and the pull request uses .github/PULL_REQUEST_TEMPLATE/rules.md, with its Lift section filled in. Four requirements, checked at review:
+
+- The claim names the drafting agent and model family. A claim without that line is returned for it before the lift can be reviewed, and the pull request states the drafting family exactly as declared on the claim, side by side with the second reading's reader family. A reading from the drafting family itself is a second reading, and the pull request says so plainly.
+- Every conditional rule in the block is accounted for: lifted in the pull request, or named as remaining debt with a reason. No rule is left unaccounted.
+- The pull request adds its block's paragraph to the note in tools/federal-picture.json, naming the lift and its remaining debt. A stage flip to logic-lifted with a silent note fails review.
+- The branch starts from current main. A lift does not build on another unmerged pull request.
 
 ## Verifying a block
 
