@@ -677,7 +677,7 @@ Full lists, all generated, none hand-written:
 ## Roadmap
 
 <!-- blocks-status:start -->
-Rules blocks: 39 of 53 done, 4 claimed, 10 unclaimed. Block by block: [ROADMAP.md](ROADMAP.md). The upgrade stages: [docs/design-plan.md](docs/design-plan.md). The dated record: [CHANGELOG.md](CHANGELOG.md).
+Rules blocks: 51 of 69 done, 2 claimed, 16 unclaimed. Block by block: [ROADMAP.md](ROADMAP.md). The upgrade stages: [docs/design-plan.md](docs/design-plan.md). The dated record: [CHANGELOG.md](CHANGELOG.md).
 <!-- blocks-status:end -->
 
 The block plan in ROADMAP.md is the working list. The Design Plan in docs/design-plan.md sets the rules for the upgrade stages, and CHANGELOG.md is the dated record of what landed and when.
